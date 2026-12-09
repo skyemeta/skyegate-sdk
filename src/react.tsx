@@ -41,7 +41,7 @@ export interface UseSkyeGateResult {
   status: GateStatus;
   pass: boolean;
   jwt: string | null;
-  /** Post-quantum companion of `jwt` (compact JWS, ML-DSA-65), when the API returned one. Hand it to `validateContentToken` as `options.pqJwt`. */
+  /** The post-quantum ML-DSA-65 signature over the same result as `jwt` (compact JWS). Hand it to `validateContentToken` as `options.pqJwt`: it is required by default. */
   pqJwt: string | null;
   /** Skye Meta's receipt for `jwt`, when the proxy issued one. Send it to your server with the JWT. */
   receipt: string | null;
@@ -155,7 +155,7 @@ export interface GatedContentProps extends UseSkyeGateOptions {
   loading?: ReactNode;
   /**
    * Called once when the gate first passes. POST `jwt`, `receipt` and `pqJwt` (the post-quantum
-   * companion, when present) to your server and check them with `validateContentToken`.
+   * ML-DSA-65 signature) to your server and check them with `validateContentToken`.
    */
   onPass?: (jwt: string, pqJwt?: string, receipt?: string) => void;
 }
