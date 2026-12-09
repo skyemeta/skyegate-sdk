@@ -27,7 +27,8 @@ before(async () => {
   server = http.createServer((_q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ keys: [jwk] })); });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   jwksUrl = `http://127.0.0.1:${server.address().port}/jwks.json`;
-  base = { jwksUrl, allowDirectAttestations: true, expectedConditions: EXPECT };
+  // These tests sign without a post-quantum signature; the post-quantum policy has its own tests.
+  base = { jwksUrl, allowDirectAttestations: true, expectedConditions: EXPECT, pqRequiredFrom: null };
 });
 after(() => server.close());
 

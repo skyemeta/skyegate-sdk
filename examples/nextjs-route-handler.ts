@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     // Cross-condition replay protection: the JWT must have been earned for
     // *this* condition, not for another route.
     expectedConditions: [{ type: 'farcaster_id' }],
-    pqJwt: body.pqJwt, // post-quantum companion; reported as result.pq
+    pqJwt: body.pqJwt, // post-quantum signature; required by default, reported as result.pq
   });
 
   if (!result.pass) {

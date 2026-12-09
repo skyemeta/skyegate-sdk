@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (2026-12-09)
+
+Breaking: the post-quantum signature is required by default.
+
+Every InsumerAPI attestation is signed twice: ES256 and a post-quantum ML-DSA-65 signature
+(`pqJwt`). The State Attestation Spec (Check 6, 2026-12-09) now recommends that a live access
+decision require the post-quantum signature: otherwise whoever recovers the classical key can issue
+JWTs with the ES256 signature alone.
+
+- `validateContentToken`: `pqRequiredFrom` now defaults to `2026-09-01T00:00:00Z` (exported as
+  `DEFAULT_PQ_REQUIRED_FROM`). From that date, by your server's clock, a JWT whose post-quantum
+  signature is absent or cannot be checked gets `pass: false`. A refuted one always did.
+- `pqRequiredFrom: null` turns the requirement off (the verdict is still reported as `pq`).
+- A JWT passed without its `pqJwt` is refused, and `error` says so by name. Send `pqJwt` from the
+  browser to your server with `jwt` and `receipt`, and pass it in the options.
+- `@noble/post-quantum` is now a dependency (it was an optional peer), so a default install can
+  check the signature. Requires Node 20.19 or newer.
+
+Upgrade: pass `pqJwt` to `validateContentToken`, and run Node 20.19+. To keep the 0.5.0
+behaviour, set `pqRequiredFrom: null`.
+
 ## 0.5.0
 
 Breaking: `validateContentToken` requires Skye Meta's receipt and the route's conditions.

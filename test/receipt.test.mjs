@@ -27,7 +27,7 @@ before(async () => {
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   url = `http://127.0.0.1:${server.address().port}`;
-  opts = { jwksUrl: `${url}/jwks.json`, receiptJwksUrl: `${url}/receipt-jwks.json`, audience: SITE, expectedConditions: [COND] };
+  opts = { jwksUrl: `${url}/jwks.json`, receiptJwksUrl: `${url}/receipt-jwks.json`, audience: SITE, expectedConditions: [COND], pqRequiredFrom: null };
 });
 after(() => server.close());
 

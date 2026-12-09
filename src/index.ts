@@ -23,8 +23,9 @@
  */
 
 import { jwtVerify, createRemoteJWKSet, type JWTPayload } from 'jose';
-import { verifyPqCompanion, pqFails, type PqResult, type PqStatus } from './pq.js';
+import { verifyPqCompanion, pqFails, DEFAULT_PQ_REQUIRED_FROM, type PqResult, type PqStatus } from './pq.js';
 export type { PqResult, PqStatus };
+export { DEFAULT_PQ_REQUIRED_FROM };
 
 // ── Public types ──────────────────────────────────────────────────────────
 
@@ -112,7 +113,7 @@ export interface VerifyConditionsResult {
   /** Signed JWT proving the result. Pass to {@link validateContentToken} on the server. */
   jwt: string | null;
   /**
-   * Post-quantum companion of `jwt` (compact JWS, alg ML-DSA-65), when the API returned one.
+   * Post-quantum signature of `jwt` (compact JWS, alg ML-DSA-65), when the API returned one.
    * Pass it alongside `jwt` to {@link validateContentToken} as `options.pqJwt`.
    */
   pqJwt: string | null;
@@ -176,14 +177,18 @@ export interface ValidateContentTokenOptions {
    * be on that wallet's chain family, or the call returns `pass: false`.
    */
   expectedWallet?: { address: string; walletType?: WalletType };
-  /** The `pqJwt` sibling returned with the JWT, if you have it. Reported as `pq` in the result. */
+  /**
+   * The `pqJwt` returned beside the JWT (its post-quantum ML-DSA-65 signature). Pass it: by default a
+   * JWT without one is refused. Its verdict is reported as `pq` in the result.
+   */
   pqJwt?: string;
   /**
-   * Your own post-quantum cutoff. A companion that is present and fails always rejects. An absent or
-   * unverifiable companion rejects only once this date has passed (judged by this server's clock).
-   * Undefined = reported only. Install `@noble/post-quantum` to verify companions.
+   * Post-quantum cutoff. A post-quantum signature that is present and fails always rejects. From this
+   * date (judged by this server's clock) an absent or unverifiable one rejects too. Default:
+   * `DEFAULT_PQ_REQUIRED_FROM` (2026-09-01T00:00:00Z), as the State Attestation Spec recommends for a
+   * live access decision. `null` turns the requirement off; a refuted signature still rejects.
    */
-  pqRequiredFrom?: string | Date;
+  pqRequiredFrom?: string | Date | null;
   /**
    * ES256 key ids accepted for the JWT. Defaults to InsumerAPI's attestation signing keys
    * (`insumer-attest-v1`, `insumer-attest-v2`); a JWT signed by any other key in the JWKS is refused.
@@ -200,7 +205,7 @@ export interface ValidateContentTokenResult {
   payload?: JWTPayload & { pass?: boolean; results?: unknown[] };
   /** Reason for failure when `valid` or `pass` is false. */
   error?: string;
-  /** Post-quantum companion verdict: verified | refuted | absent | unverifiable. Always reported. */
+  /** Post-quantum signature verdict: verified | refuted | absent | unverifiable. Always reported. */
   pq?: PqResult;
 }
 
@@ -779,7 +784,7 @@ function matchesExpected(result: any, expected: Condition): boolean {
  *     receipt,                 // from verifyConditions, beside jwt
  *     audience: 'example.com', // your site's domain
  *     expectedConditions: [{ type: 'farcaster_id' }],
- *     pqJwt, // the post-quantum companion returned beside jwt; reported as result.pq
+ *     pqJwt, // the post-quantum signature returned beside jwt; required by default, reported as result.pq
  *   });
  *   if (!result.pass) {
  *     return Response.json({ error: result.error }, { status: 403 });
@@ -805,8 +810,8 @@ export async function validateContentToken(
   const kids = options.allowedKids ?? DEFAULT_ATTEST_KIDS;
 
   // A malformed cutoff is the caller's configuration error: report it on every call, not only
-  // when the companion happens to be missing, and never as a thrown exception.
-  if (options.pqRequiredFrom !== undefined && isNaN(new Date(options.pqRequiredFrom).getTime())) {
+  // when the post-quantum signature happens to be missing, and never as a thrown exception.
+  if (options.pqRequiredFrom !== undefined && options.pqRequiredFrom !== null && isNaN(new Date(options.pqRequiredFrom).getTime())) {
     return { valid: false, pass: false, error: `pqRequiredFrom is not a valid date: ${String(options.pqRequiredFrom)}` };
   }
 
@@ -825,8 +830,8 @@ export async function validateContentToken(
     };
   }
 
-  // Post-quantum companion: always reported, on every outcome below. Refuted always fails;
-  // absent/unverifiable fail only past the caller's own pqRequiredFrom cutoff.
+  // Post-quantum signature: always reported, on every outcome below. Refuted always fails;
+  // absent/unverifiable fail from the pqRequiredFrom cutoff (default 2026-09-01; null = off).
   const pq = await verifyPqCompanion(options.pqJwt as unknown, payload as Record<string, unknown>, jwksUrl);
 
   if (payload.pass !== true) {
@@ -868,7 +873,7 @@ export async function validateContentToken(
       pass: false,
       payload,
       pq,
-      error: `Post-quantum companion ${pq.status}${pq.reason ? ` (${pq.reason})` : ''}`,
+      error: `Post-quantum signature ${pq.status}${pq.reason ? ` (${pq.reason})` : ''}`,
     };
   }
 

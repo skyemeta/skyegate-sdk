@@ -1,19 +1,20 @@
 /**
- * Post-quantum companion check for the InsumerAPI JWT (ML-DSA-65, RFC 9964).
+ * Post-quantum signature check for the InsumerAPI JWT (ML-DSA-65, RFC 9964).
  *
  * InsumerAPI returns a sibling `pqJwt` beside `jwt`: a compact JWS with
  * `alg: "ML-DSA-65"` over the same claims, signed under a post-quantum key
  * published in the same JWKS as an RFC 9964 `AKP` entry. It is ADDITIVE; the
  * ES256 `jwt` this package already verifies is unchanged.
  *
- * ML-DSA is not in Web Crypto or jose. Verification uses `@noble/post-quantum`
- * when it is installed (optional peer dependency); when it is not, the status
- * is `unverifiable` with a reason, never a silent pass or a silent failure.
+ * ML-DSA is not in Web Crypto or jose. Verification uses `@noble/post-quantum`, a
+ * dependency of this package; if it cannot be loaded, the status is `unverifiable`
+ * with a reason, never a silent pass or a silent failure.
  *
- * Reported, not refused: the companion's status is returned beside the
- * classical result. `refuted` (present and failing) is always treated as a
- * failure. `absent` or `unverifiable` only matter once the caller's own
- * `pqRequiredFrom` date has passed, judged by this process's clock.
+ * Policy (State Attestation Spec, Check 6, for a live access decision): the status
+ * is always reported. `refuted` (present and failing) always fails. From
+ * `pqRequiredFrom` (default DEFAULT_PQ_REQUIRED_FROM, judged by this process's
+ * clock) an `absent` or `unverifiable` signature fails too. `pqRequiredFrom: null`
+ * turns that requirement off.
  */
 
 export type PqStatus = 'verified' | 'refuted' | 'absent' | 'unverifiable';
@@ -24,8 +25,8 @@ export interface PqResult {
   reason?: string;
 }
 
-// A content token is an attestation JWT, so its companion must be signed by the attestation
-// post-quantum key. The JWKS also publishes a trust-profile key; a companion under it is refused.
+// A content token is an attestation JWT, so its post-quantum signature must be made with the
+// attestation key. The JWKS also publishes a trust-profile key; a signature under it is refused.
 const EXPECTED_PQ_KID = 'insumer-attest-pq1';
 
 type MlDsa = { verify: (sig: Uint8Array, msg: Uint8Array, publicKey: Uint8Array) => boolean };
@@ -36,7 +37,7 @@ async function loadMlDsa(): Promise<MlDsa | null> {
       try {
         // The optional peer is loaded at run time. A bundler that sees `import(name)` with a
         // variable replaces it with an empty context that always throws (webpack, as used by
-        // Next.js), so the companion would never verify. These comments tell webpack,
+        // Next.js), so the post-quantum signature would never verify. These comments tell webpack,
         // Turbopack and Vite to leave the import to the runtime, which resolves it from
         // node_modules like any other package.
         const name = '@noble/post-quantum/ml-dsa.js';
@@ -85,7 +86,7 @@ async function fetchPqKey(jwksUrl: string, kid: string): Promise<Uint8Array> {
 }
 
 /**
- * Verify the companion and bind it to the already-verified ES256 payload.
+ * Verify the post-quantum signature and bind it to the already-verified ES256 payload.
  * Never throws; every outcome is a status.
  */
 export async function verifyPqCompanion(
@@ -94,7 +95,7 @@ export async function verifyPqCompanion(
   jwksUrl: string,
 ): Promise<PqResult> {
   if (pqJwt === undefined || pqJwt === null || pqJwt === '') {
-    return { status: 'absent', reason: 'No post-quantum companion on this response' };
+    return { status: 'absent', reason: 'No pqJwt was passed beside jwt: pass the pqJwt returned with it (or set pqRequiredFrom: null to accept results without one)' };
   }
   if (typeof pqJwt !== 'string') return { status: 'refuted', reason: 'pqJwt must be a string' };
   const parts = pqJwt.split('.');
@@ -116,11 +117,11 @@ export async function verifyPqCompanion(
     return { status: 'refuted', kid, reason: `pqJwt header must carry alg ML-DSA-65 and a kid (got ${String(header.alg)})` };
   }
   if (kid !== EXPECTED_PQ_KID) {
-    return { status: 'refuted', kid, reason: `pqJwt is signed by "${kid}"; a content token's companion must be signed by "${EXPECTED_PQ_KID}"` };
+    return { status: 'refuted', kid, reason: `pqJwt is signed by "${kid}"; a content token's post-quantum signature must be made with "${EXPECTED_PQ_KID}"` };
   }
   const mlDsa = await loadMlDsa();
   if (!mlDsa) {
-    return { status: 'unverifiable', kid, reason: 'ML-DSA verifier unavailable (install @noble/post-quantum to check the companion)' };
+    return { status: 'unverifiable', kid, reason: 'ML-DSA verifier unavailable (@noble/post-quantum could not be loaded)' };
   }
   let publicKey: Uint8Array;
   try {
@@ -136,9 +137,9 @@ export async function verifyPqCompanion(
     return { status: 'refuted', kid, reason: `ML-DSA verification error: ${err instanceof Error ? err.message : String(err)}` };
   }
   if (!ok) return { status: 'refuted', kid, reason: 'pqJwt signature does not verify' };
-  // The companion binds the FULL claim set: same member names, deeply equal values, compared as
+  // The post-quantum signature binds the FULL claim set: same member names, deeply equal values, compared as
   // parsed JSON and never by bytes. Everything the caller reads from the ES256 JWT (`sub`,
-  // `results`, `conditionHash`, the block anchor) is therefore vouched for by the companion too.
+  // `results`, `conditionHash`, the block anchor) is therefore vouched for by the post-quantum signature too.
   const claim = firstClaimDifference(payload, classicalPayload);
   if (claim !== null) {
     return { status: 'refuted', kid, reason: `pqJwt claim "${claim}" differs from the ES256 JWT` };
@@ -181,14 +182,24 @@ function firstClaimDifference(a: unknown, b: unknown, path = '', depth = 0): str
   return null;
 }
 
-/** Policy: does this companion status fail the check, given the caller's cutoff? */
-export function pqFails(result: PqResult, pqRequiredFrom?: string | Date): boolean {
+/**
+ * The cutoff this package applies when the caller sets none: the date InsumerAPI began signing
+ * every attestation with ML-DSA-65, the cutoff the State Attestation Spec recommends.
+ */
+export const DEFAULT_PQ_REQUIRED_FROM = '2026-09-01T00:00:00Z';
+
+/**
+ * Policy: does this post-quantum status fail the check? `undefined` uses
+ * DEFAULT_PQ_REQUIRED_FROM; `null` turns the requirement off (refuted still fails).
+ */
+export function pqFails(result: PqResult, pqRequiredFrom?: string | Date | null): boolean {
   if (result.status === 'refuted') return true;
   if (result.status === 'verified') return false;
-  if (!pqRequiredFrom) return false;
-  const from = new Date(pqRequiredFrom).getTime();
+  const cutoff = pqRequiredFrom === undefined ? DEFAULT_PQ_REQUIRED_FROM : pqRequiredFrom;
+  if (cutoff === null) return false;
+  const from = new Date(cutoff).getTime();
   if (isNaN(from)) {
-    throw new Error(`pqRequiredFrom is not a valid date: ${String(pqRequiredFrom)}`);
+    throw new Error(`pqRequiredFrom is not a valid date: ${String(cutoff)}`);
   }
   return Date.now() >= from;
 }

@@ -89,7 +89,7 @@ export async function POST(req: Request) {
     receipt,                                         // Skye Meta's receipt, from verifyConditions
     audience: 'yoursite.com',                        // your domain, without www. or a port
     expectedConditions: [{ type: 'farcaster_id' }],  // the conditions this route requires
-    pqJwt, // post-quantum companion; reported as result.pq, refuted always fails
+    pqJwt, // post-quantum signature; required by default, reported as result.pq
   });
   if (!result.pass) {
     return Response.json({ error: result.error }, { status: 403 });
@@ -132,7 +132,7 @@ Low-level imperative call. The React hook + component use this internally.
 | `endpoint` | `string` | Override the proxy URL (advanced) |
 | `walletProof` | `string` | Proof token from `proveWalletOwnership`. **Required for licensed EVM calls**: the proxy rejects them with 403 `wallet_proof_required` without it. See **Wallet ownership** below |
 
-Returns `{ pass, jwt, pqJwt, receipt?, raw, error? }`. `error` is always a string, and is set only when no verdict came back (a refused request, a license problem, an outage); a signed "not met" is `pass: false` with no `error`. On `pass:true`, hand `jwt`, `receipt` and `pqJwt` (the post-quantum companion, when present) to your server endpoint and call `validateContentToken` there with `receipt` and `pqJwt` in the options. `receipt` is present when the call carried a license and an ownership proof for every wallet it named.
+Returns `{ pass, jwt, pqJwt, receipt?, raw, error? }`. `error` is always a string, and is set only when no verdict came back (a refused request, a license problem, an outage); a signed "not met" is `pass: false` with no `error`. On `pass:true`, hand `jwt`, `receipt` and `pqJwt` (the post-quantum signature) to your server endpoint and call `validateContentToken` there with `receipt` and `pqJwt` in the options. `receipt` is present when the call carried a license and an ownership proof for every wallet it named.
 
 ### `proveWalletOwnership(params)` → `Promise<ProveWalletOwnershipResult>`
 
@@ -162,10 +162,10 @@ Server-side JWT validation. Verifies the ECDSA P-256 signature against InsumerAP
 | `receiptJwksUrl` | `string` | Default: `https://skyemeta.com/.well-known/skyegate-jwks.json` |
 | `expectedConditions` | `Condition[]` | Required. Replay protection: pass the same conditions you gave `verifyConditions`, and each must match a signed result. `template` is checked through what it resolves to (an unknown template never matches), `label` against the signed label, `chainId` as a number or numeric string, addresses case-insensitively; `decimals` is ignored because it is never signed |
 | `expectedWallet` | `{ address, walletType? }` | Optional. The wallet your own server-side sign-in proved. The JWT's `sub` must be this wallet (case-insensitive for EVM and Sui, exact for the others) and every signed result must be on its chain family (`walletType`, default `'evm'`); otherwise `pass` is `false` |
-| `pqJwt` | `string` | The post-quantum companion returned beside `jwt`. Checked and reported as `pq` |
-| `pqRequiredFrom` | `string \| Date` | Your own cutoff. A companion that is present and fails always rejects; an absent or unverifiable one rejects only once this date has passed, judged by your server's clock |
+| `pqJwt` | `string` | The post-quantum signature returned beside `jwt`. Required by default: without it the JWT is refused. Checked and reported as `pq` |
+| `pqRequiredFrom` | `string \| Date \| null` | Post-quantum cutoff, judged by your server's clock. Default `2026-09-01T00:00:00Z` (exported as `DEFAULT_PQ_REQUIRED_FROM`), as the State Attestation Spec recommends for a live access decision: from it, an absent or unverifiable post-quantum signature rejects. `null` turns that off. A post-quantum signature that is present and fails always rejects |
 
-Returns `{ valid, pass, payload?, pq?, error? }`. Only treat the request as authorized when `pass === true`. `pq.status` is one of `verified`, `refuted`, `absent`, `unverifiable` and is reported on every outcome once the JWT itself verified. Install the optional peer `@noble/post-quantum` to verify companions; without it a present companion is reported `unverifiable`. The companion is bound to the JWT by the full claim set: every claim in the two tokens must match, compared as parsed JSON, so `verified` vouches for the `results` that `expectedConditions` is matched against, not only for `pass`.
+Returns `{ valid, pass, payload?, pq?, error? }`. Only treat the request as authorized when `pass === true`. `pq.status` is one of `verified`, `refuted`, `absent`, `unverifiable` and is reported on every outcome once the JWT itself verified. Every result is signed twice: ES256 and a post-quantum ML-DSA-65 signature (`pqJwt`). `@noble/post-quantum` is a dependency of this package and checks the second one; it needs Node 20.19 or newer. The post-quantum signature is bound to the JWT by the full claim set: every claim in the two tokens must match, compared as parsed JSON, so `verified` vouches for the `results` that `expectedConditions` is matched against, not only for `pass`.
 
 ### `useSkyeGate(options)` → `UseSkyeGateResult`
 
@@ -211,7 +211,7 @@ JWT signed with ECDSA P-256, plus Skye Meta's receipt for it
   ↓
 validateContentToken(jwt, { receipt, audience, pqJwt }) ← jose + JWKS, signature + issuer + expiry
                                         + receipt (your site, this JWT, a proven wallet) + condition match
-                                        + post-quantum companion (ML-DSA-65) reported as pq
+                                        + post-quantum signature (ML-DSA-65) required, reported as pq
   ↓
 gated content delivered
 ```
